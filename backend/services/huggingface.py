@@ -74,6 +74,7 @@ async def get_repo_info(repo_id: str, revision: str = "main") -> dict:
     resp.raise_for_status()
     data = resp.json()
     return {
+        "raw": data,
         "repo_id": data.get("modelId", repo_id),
         "commit": _full_commit(data.get("sha")),
         "author": data.get("author", ""),

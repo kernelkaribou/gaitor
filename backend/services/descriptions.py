@@ -105,7 +105,7 @@ def _label(key):
               'prompt_prefix': 'Prompt prefix', 'negative_prompt': 'Negative prompt',
               'author_version_guidance': 'Version guidance', 'author_model_guidance': 'Model guidance',
               'id': 'ID', 'url': 'URL', 'fileset_sha256': 'File-set SHA-256'}
-    return labels.get(key, key.replace('_', ' ').capitalize())
+    return labels.get(key, re.sub(r'([a-z])([A-Z])', r'\1 \2', key).replace('_', ' ').capitalize())
 
 
 def _details(value, literal=False):

@@ -669,3 +669,48 @@ async def download_archive_file(model_id: str, file_path: str):
                             media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid archive file path")
+
+
+@router.get("/{model_id}/preservation")
+async def get_preserved_material(model_id: str):
+    from ..services.preservation import preservation_view
+    try:
+        model = load_model(validate_model_id(model_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid model ID")
+    if model is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    return {"preservation": preservation_view(model)}
+
+
+@router.post("/{model_id}/preservation/refresh")
+async def refresh_preserved_material(model_id: str):
+    from ..services.preservation import refresh_material
+    try:
+        validate_model_id(model_id)
+        return {"preservation": await refresh_material(model_id)}
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.exception("Source refresh failed for model %s", model_id)
+        raise HTTPException(status_code=502, detail="Source refresh failed; previous capture and personal edits were retained")
+
+
+@router.get("/{model_id}/supporting-files/{file_path:path}")
+async def download_supporting_file(model_id: str, file_path: str):
+    try:
+        model = load_model(validate_model_id(model_id))
+        if model is None or not model.preservation:
+            raise HTTPException(status_code=404, detail="Preserved source material not found")
+        item = next((item for item in model.preservation.get('files', [])
+                     if item.get('status') == 'captured' and item.get('path') == file_path), None)
+        if not item:
+            raise HTTPException(status_code=404, detail="File is not listed in this model's source capture")
+        base = safe_resolve(config.LIBRARY_PATH, str(Path(config.METADATA_DIR_NAME) / 'supporting' / model_id))
+        path = safe_resolve(config.LIBRARY_PATH, file_path)
+        if not path.is_relative_to(base) or not path.is_file():
+            raise HTTPException(status_code=404, detail="Supporting file not found")
+        return FileResponse(str(path), filename=path.name, media_type='application/octet-stream',
+                            headers={'X-Content-Type-Options': 'nosniff'})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid supporting file path")

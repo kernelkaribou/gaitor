@@ -33,6 +33,9 @@ class DownloadRequest(BaseModel):
     subfolder: Optional[str] = None
     base_model: Optional[str] = None
     page_url: Optional[str] = None
+    civitai_model_id: Optional[int] = None
+    civitai_version_id: Optional[int] = None
+    civitai_file_id: Optional[int] = None
 
 
 @router.get("/providers")
@@ -102,6 +105,9 @@ async def download_model_endpoint(req: DownloadRequest):
                 subfolder=req.subfolder,
                 base_model=req.base_model,
                 page_url=req.page_url,
+                civitai_model_id=req.civitai_model_id,
+                civitai_version_id=req.civitai_version_id,
+                civitai_file_id=req.civitai_file_id,
             )
             task_manager.complete_task(
                 task_id,

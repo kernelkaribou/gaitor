@@ -12,6 +12,10 @@ class ModelSource(BaseModel):
     url: Optional[str] = None
     provider: Optional[str] = None  # "huggingface", "civitai", "upload", "manual"
     downloaded_at: Optional[str] = None
+    model_id: Optional[int] = None
+    version_id: Optional[int] = None
+    file_id: Optional[int] = None
+    published_sha256: Optional[str] = None
     repo_id: Optional[str] = None
     commit: Optional[str] = None
     filename: Optional[str] = None
@@ -31,6 +35,7 @@ class ModelMetadata(BaseModel):
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     base_model: Optional[str] = None  # Associated base model (e.g. "SDXL 1.0" for a LoRA)
+    preservation: Optional[dict] = None
     archive_manifest_path: Optional[str] = None
     archive_snapshot: Optional[dict] = None  # Original imported metadata, retained after edits
     group_id: Optional[str] = None  # Shared UUID linking related models (e.g. LLM + mmproj)
