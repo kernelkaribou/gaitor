@@ -95,6 +95,45 @@ complete shard/config/tokenizer sync bundles remain follow-up work. New download
 now capture available supporting files with explicit limits and unavailable-item records. No immutability policy is imposed
 by this fork. Previously read-only files retain their existing filesystem permissions.
 
+### Normalize an existing imported archive
+
+The canonical managed layout is `<category>/<filename>` for model weights and
+`.gaitor/supporting/<catalog-id>/<capture-id>/` for preserved source material.
+Existing imports can be moved into this layout with the offline migration module.
+It preserves model IDs, personal names/descriptions/tags/categories, source identity,
+original manifest snapshots, every source file, previews, licenses, and generated
+historical records. Filename collisions receive a deterministic hash suffix.
+
+Use a container image containing this module. Stop gAItor before applying or rolling
+back; the explicit offline flag is required. From a checkout with Compose configured:
+
+```sh
+docker compose stop gaitor
+docker compose run --rm --no-deps --entrypoint python gaitor -m backend.migrate_layout \
+  --root /library --plan /library/.gaitor/migrations/layout/plan.json --migration-id layout
+# Review the plan before applying.
+docker compose run --rm --no-deps --entrypoint python gaitor -m backend.migrate_layout \
+  --root /library --plan /library/.gaitor/migrations/layout/plan.json --apply --offline-confirmed
+docker compose start gaitor
+```
+
+The plan contains private catalog metadata; keep it local. The migration verifies
+SHA-256 before and after each relocation, keeps an original catalog/index backup,
+and journals progress beneath `.gaitor/migrations/<migration-id>/`. Original manifests
+and checksum documents are retained as historical records; `path-map.json` alongside
+them records their current locations. Weight bytes are renamed on the same filesystem;
+cross-device moves fail safely instead of silently copying/deleting large files.
+The model/supporting files become writable by the catalog owner for normal management.
+Only empty legacy directories are removed.
+
+An interrupted migration can be resumed with the same `--apply` command and plan.
+Leave the application stopped until completion or rollback. To roll back, use the
+same command with `--rollback --offline-confirmed` instead of `--apply`. Automatic
+rollback refuses later catalog edits or conflicting old/new paths. The initial
+migration supports one weight per imported package and fails closed on grouped
+multi-weight packages, symlinks, unaccounted legacy files, stale catalogs, or hash
+mismatches. It never re-downloads weights or fetches upstream metadata.
+
 ### Published test containers
 
 Pushes to `dev` and `feature/**` run backend tests, build an AMD64 container,

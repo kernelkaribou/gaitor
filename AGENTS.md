@@ -15,3 +15,12 @@ real library or inference host as part of tests; use temporary directories.
 
 Run `make test` and `make build` before committing. Never commit credentials,
 local library inventories, private paths, model payloads, or environment files.
+
+
+Canonical managed layout: weights live at `<category>/<filename>` beneath the
+mounted library root; preserved source material lives in `.gaitor/supporting/`.
+Use `python -m backend.migrate_layout` for approved offline normalization of old
+imported packages. Generate a plan first, stop the application, preserve catalog
+backups and journals, and verify all bytes. Never auto-migrate on startup. Original
+archive manifests remain historical source records with path maps; do not require
+their old directory structure for new acquisition.
