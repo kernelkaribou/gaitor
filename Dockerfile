@@ -4,7 +4,7 @@ WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-RUN npm run build
+RUN npm test && npm run build
 
 # Stage 2: Production image
 FROM python:3.13-slim

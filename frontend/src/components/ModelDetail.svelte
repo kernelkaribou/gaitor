@@ -1,4 +1,5 @@
 <script>
+  import ModelDescription from './ModelDescription.svelte';
   import { api } from '../lib/api.js';
   import { isSafeUrl, formatHostName } from '../lib/utils.js';
   import { onMount, onDestroy } from 'svelte';
@@ -533,7 +534,7 @@
         {#if model.description}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Description</span>
-            <p class="text-gray-300 text-sm mt-0.5">{model.description}</p>
+            <ModelDescription content={model.description} />
           </div>
         {/if}
         <div>

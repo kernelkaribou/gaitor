@@ -1,5 +1,6 @@
 """Catalog existing AI Archive manifests in place without changing their files."""
 import json
+import logging
 import uuid
 from pathlib import Path
 from html.parser import HTMLParser
@@ -8,6 +9,9 @@ from .. import config
 from ..schemas.model import ModelMetadata, ModelSource
 from ..utils import get_now, safe_resolve, to_iso
 from .metadata import load_all_models, metadata_write_lock, rebuild_index, save_model
+from .descriptions import build_description
+
+logger = logging.getLogger(__name__)
 
 KIND_CATEGORIES = {
     "lora": "loras", "adapter": "loras", "vae": "vae",
@@ -38,7 +42,7 @@ class _CardText(HTMLParser):
         self.parts.append(data)
 
 
-def _description(manifest: dict, entry: Path) -> str:
+def _legacy_description(manifest: dict, entry: Path) -> str:
     sections = []
     for name in ("usage", "license", "requires"):
         value = manifest.get(name)
@@ -69,7 +73,7 @@ def model_from_archive(manifest_path: Path, manifest: dict, item: dict) -> Model
         raise ValueError(f"Missing payload or size mismatch: {item['path']}")
     source = manifest.get("source", {})
     category = category_for_manifest(manifest)
-    description = _description(manifest, entry)
+    description = build_description(manifest, entry)
     group_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "ai-archive:" + manifest["id"]))
     now = to_iso(get_now())
     return ModelMetadata(
@@ -132,3 +136,27 @@ def import_archive_manifests(dry_run: bool = True) -> dict:
         if not dry_run:
             rebuild_index()
     return result
+
+
+def repair_imported_descriptions() -> int:
+    """Upgrade only untouched generated descriptions, retaining personal edits."""
+    updated = 0
+    with metadata_write_lock:
+        for model in load_all_models():
+            if not model.archive_snapshot or not model.archive_manifest_path:
+                continue
+            try:
+                entry = safe_resolve(config.LIBRARY_PATH, model.archive_manifest_path).parent
+                legacy = _legacy_description(model.archive_snapshot, entry)
+                if model.description != legacy:
+                    continue
+                description = build_description(model.archive_snapshot, entry)
+                if description != model.description:
+                    model.description = description
+                    save_model(model)
+                    updated += 1
+            except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+                logger.warning("Could not refresh imported description for %s: %s", model.id, exc)
+        if updated:
+            rebuild_index()
+    return updated

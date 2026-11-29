@@ -156,3 +156,31 @@ def test_scan_cannot_overwrite_a_previously_moved_import(archive):
     assert result.name == 'Personal name'
     assert result.relative_path == model.relative_path
     assert len(metadata.load_all_models()) == 1
+
+
+def test_restart_repairs_untouched_descriptions_and_keeps_name_tweaks(archive):
+    from backend.services.archive_import import _legacy_description, repair_imported_descriptions
+    path, _ = archive
+    archive_import.import_archive_manifests(False)
+    model = metadata.load_all_models()[0]
+    model.name = 'My tweaked name'
+    model.description = _legacy_description(model.archive_snapshot, path.parent)
+    metadata.save_model(model)
+    assert 'trigger_words' in model.description
+    assert repair_imported_descriptions() == 1
+    repaired = metadata.load_model(model.id)
+    assert repaired.name == 'My tweaked name'
+    assert 'trigger_words' not in repaired.description
+    assert 'exact trigger' in repaired.description
+    assert 'Original author guidance' in repaired.description
+    assert repair_imported_descriptions() == 0
+
+
+def test_restart_preserves_personally_edited_description(archive):
+    from backend.services.archive_import import repair_imported_descriptions
+    archive_import.import_archive_manifests(False)
+    model = metadata.load_all_models()[0]
+    model.description = 'My own notes and corrections.'
+    metadata.save_model(model)
+    assert repair_imported_descriptions() == 0
+    assert metadata.load_model(model.id).description == 'My own notes and corrections.'
