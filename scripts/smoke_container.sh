@@ -34,7 +34,6 @@ for attempt in {1..30}; do
 done
 [[ "$ready" == true ]]
 curl --fail --silent "$base_url/" > "$smoke_dir/index.html"
-rg '<html' "$smoke_dir/index.html"
 curl --fail --silent "$base_url/api/library/status" > "$smoke_dir/status.json"
 curl --fail --silent "$base_url/api/models/" > "$smoke_dir/models.json"
 python3 - "$smoke_dir" <<'PY'
@@ -42,6 +41,7 @@ import json
 import pathlib
 import sys
 root = pathlib.Path(sys.argv[1])
+assert '<html' in (root / 'index.html').read_text().lower(), 'Frontend HTML was not served'
 assert json.loads((root / 'status.json').read_text())['initialized'] is True
 assert (root / 'library/.gaitor/config.json').is_file()
 print('Container health, frontend, and initialized-library API checks passed')
