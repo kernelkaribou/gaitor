@@ -934,3 +934,12 @@ class TestHostLayouts:
         result = validate_sync_readiness([sample_model.id], "test-gpu")[0]
         assert result["dest_path"] == "models/checkpoints/sdxl.safetensors"
         assert result["status"] == "ready"
+
+
+def test_host_scan_recognizes_nested_model_directories(host_path):
+    from backend.services.sync import scan_host
+    payload = host_path / 'ComfyUI/models/loras/family/model.safetensors'
+    payload.parent.mkdir(parents=True)
+    payload.write_bytes(b'model')
+    result = scan_host('test-gpu')
+    assert result['unmanaged'][0]['guessed_category'] == 'loras'

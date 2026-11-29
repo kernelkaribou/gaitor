@@ -94,3 +94,65 @@ def test_supporting_download_is_manifest_scoped(archive, client):
     outside = archive[0].parent / "unlisted.txt"
     outside.write_text("not part of this model")
     assert client.get(url + "unlisted.txt").status_code == 404
+
+
+def test_normal_scan_uses_manifest_type_and_name(archive):
+    from backend.services.library import scan_for_untracked
+    path, manifest = archive
+    manifest['kind'] = 'text-encoder'
+    path.write_text(json.dumps(manifest))
+    result = scan_for_untracked()
+    assert len(result) == 1
+    assert result[0]['guessed_category'] == 'text_encoders'
+    assert result[0]['suggested_name'] == 'Example'
+    assert metadata.load_all_models() == []
+
+
+def test_scan_catalog_retains_archive_context(archive, client):
+    from backend.services.library import scan_for_untracked
+    path, manifest = archive
+    result = scan_for_untracked()[0]
+    response = client.post('/api/models/catalog/bulk', json={'models': [{
+        'relative_path': result['relative_path'], 'name': result['suggested_name'],
+        'category': result['guessed_category'], 'preserve_path': True,
+    }]})
+    assert response.status_code == 200
+    assert response.json()['errors'] == []
+    model = metadata.load_all_models()[0]
+    assert model.archive_snapshot == manifest
+    assert model.source.commit == 'a' * 40
+    assert model.category == 'loras'
+    assert 'exact trigger' in model.description
+    assert (path.parent / 'model.safetensors').read_bytes() == b'weights'
+    assert client.get(f'/api/models/{model.id}/archive-files/README.md').status_code == 200
+    assert archive_import.import_archive_manifests(False)['skipped'] == 1
+
+
+def test_tokenizer_binary_is_not_a_separate_scanned_model(archive):
+    from backend.services.library import scan_for_untracked
+    path, manifest = archive
+    (path.parent / 'tokenizer.bin').write_bytes(b'config')
+    manifest['files'].append({'path': 'tokenizer.bin', 'role': 'tokenizer', 'size': 6})
+    path.write_text(json.dumps(manifest))
+    result = scan_for_untracked()
+    assert [item['filename'] for item in result] == ['model.safetensors']
+
+
+def test_scan_cannot_overwrite_a_previously_moved_import(archive):
+    from backend.services.library import catalog_model
+    path, _ = archive
+    archive_import.import_archive_manifests(False)
+    model = metadata.load_all_models()[0]
+    original = config.LIBRARY_PATH / model.relative_path
+    renamed = original.with_name('renamed.safetensors')
+    original.rename(renamed)
+    model.relative_path = str(renamed.relative_to(config.LIBRARY_PATH))
+    model.filename = renamed.name
+    model.name = 'Personal name'
+    metadata.save_model(model)
+    # An old source copy reappearing must not overwrite the edited catalog record.
+    original.write_bytes(b'weights')
+    result = catalog_model(str(original.relative_to(config.LIBRARY_PATH)), 'Old name', 'loras', preserve_path=True)
+    assert result.name == 'Personal name'
+    assert result.relative_path == model.relative_path
+    assert len(metadata.load_all_models()) == 1

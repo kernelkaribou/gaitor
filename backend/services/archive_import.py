@@ -16,7 +16,7 @@ KIND_CATEGORIES = {
 }
 
 
-def _category(manifest: dict) -> str:
+def category_for_manifest(manifest: dict) -> str:
     if manifest.get("kind") in KIND_CATEGORIES:
         return KIND_CATEGORIES[manifest["kind"]]
     tasks = manifest.get("tasks", [])
@@ -59,6 +59,36 @@ def _description(manifest: dict, entry: Path) -> str:
     return "\n\n".join(sections)
 
 
+def model_from_archive(manifest_path: Path, manifest: dict, item: dict) -> ModelMetadata:
+    """Build a catalog record for one existing weight, retaining its source context."""
+    root = config.LIBRARY_PATH.resolve()
+    entry = manifest_path.parent
+    payload = safe_resolve(entry, item["path"])
+    relative = str(payload.relative_to(root))
+    if not payload.is_file() or payload.stat().st_size != item["size"]:
+        raise ValueError(f"Missing payload or size mismatch: {item['path']}")
+    source = manifest.get("source", {})
+    category = category_for_manifest(manifest)
+    description = _description(manifest, entry)
+    group_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "ai-archive:" + manifest["id"]))
+    now = to_iso(get_now())
+    return ModelMetadata(
+        id=str(uuid.uuid5(uuid.NAMESPACE_URL, group_id + ":" + item["path"])),
+        name=manifest.get("name", payload.stem), filename=payload.name,
+        category=category, relative_path=relative, size=payload.stat().st_size,
+        hash={"sha256": item["sha256"]}, description=description,
+        tags=list(dict.fromkeys([manifest.get("kind", "other"), *manifest.get("tasks", [])])),
+        base_model=manifest.get("compatibility", {}).get("family"),
+        source=ModelSource(url=source.get("url"), provider=source.get("host"),
+                           downloaded_at=manifest.get("acquired_at"),
+                           repo_id=source.get("repo"), commit=source.get("commit"),
+                           filename=item["path"]),
+        group_id=group_id, archive_snapshot=manifest,
+        archive_manifest_path=str(manifest_path.relative_to(root)),
+        created_at=now, updated_at=now,
+    )
+
+
 def import_archive_manifests(dry_run: bool = True) -> dict:
     """Discover archive.json under the mounted library; skip already cataloged paths.
 
@@ -82,10 +112,6 @@ def import_archive_manifests(dry_run: bool = True) -> dict:
                 if manifest.get("schema_version") != 2 or not manifest.get("id"):
                     raise ValueError("Expected an AI Archive v2 manifest with an ID")
                 entry = manifest_path.parent
-                source = manifest.get("source", {})
-                category = _category(manifest)
-                description = _description(manifest, entry)
-                group_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "ai-archive:" + manifest["id"]))
                 candidates = []
                 for item in manifest["files"]:
                     if item.get("role") != "weights":
@@ -95,24 +121,7 @@ def import_archive_manifests(dry_run: bool = True) -> dict:
                     if relative in tracked or (manifest["id"], item["path"]) in imported_keys:
                         result["skipped"] += 1
                         continue
-                    if not payload.is_file() or payload.stat().st_size != item["size"]:
-                        raise ValueError(f"Missing payload or size mismatch: {item['path']}")
-                    now = to_iso(get_now())
-                    candidates.append(ModelMetadata(
-                        id=str(uuid.uuid5(uuid.NAMESPACE_URL, group_id + ":" + item["path"])),
-                        name=manifest.get("name", payload.stem), filename=payload.name,
-                        category=category, relative_path=relative, size=payload.stat().st_size,
-                        hash={"sha256": item["sha256"]}, description=description,
-                        tags=list(dict.fromkeys([manifest.get("kind", "other"), *manifest.get("tasks", [])])),
-                        base_model=manifest.get("compatibility", {}).get("family"),
-                        source=ModelSource(url=source.get("url"), provider=source.get("host"),
-                                           downloaded_at=manifest.get("acquired_at"),
-                                           repo_id=source.get("repo"), commit=source.get("commit"),
-                                           filename=item["path"]),
-                        group_id=group_id, archive_snapshot=manifest,
-                        archive_manifest_path=str(manifest_path.relative_to(root)),
-                        created_at=now, updated_at=now,
-                    ))
+                    candidates.append(model_from_archive(manifest_path, manifest, item))
                 for model in candidates:
                     if not dry_run:
                         save_model(model)

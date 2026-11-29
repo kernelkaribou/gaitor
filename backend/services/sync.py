@@ -19,6 +19,7 @@ from ..schemas.model import ModelMetadata, ModelSource, SyncMetadata
 from .metadata import load_model, save_model, rebuild_index, load_all_models, load_categories, metadata_write_lock
 from .library import cleanup_empty_parents
 from .host_layouts import destination_for
+from .model_types import category_from_path
 
 logger = logging.getLogger(__name__)
 
@@ -934,15 +935,7 @@ def scan_host(host_id: str) -> dict:
             except OSError:
                 size = 0
 
-            # Guess category from top-level folder
-            rel_parts = Path(rel_path).parts
-            guessed_category = "other"
-            if len(rel_parts) > 1:
-                top_folder = rel_parts[0].lower()
-                for cat in categories:
-                    if cat.id == top_folder or cat.label.lower() == top_folder:
-                        guessed_category = cat.id
-                        break
+            guessed_category = category_from_path(rel_path, categories)
 
             # Try to match against library models
             match = None

@@ -51,6 +51,7 @@ class CatalogRequest(BaseModel):
     description: str = ""
     tags: list[str] = []
     target_subfolder: str = ""
+    preserve_path: bool = False
 
 
 class BulkCatalogRequest(BaseModel):
@@ -275,8 +276,10 @@ async def catalog_model_endpoint(req: CatalogRequest, background_tasks: Backgrou
             description=req.description,
             tags=req.tags,
             target_subfolder=req.target_subfolder,
+            preserve_path=req.preserve_path,
         )
-        background_tasks.add_task(compute_hash, model.id)
+        if not model.hash:
+            background_tasks.add_task(compute_hash, model.id)
         return model.model_dump()
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -296,9 +299,11 @@ async def bulk_catalog_endpoint(req: BulkCatalogRequest, background_tasks: Backg
                 description=item.description,
                 tags=item.tags,
                 target_subfolder=item.target_subfolder,
+                preserve_path=item.preserve_path,
                 _defer_index=True,
             )
-            background_tasks.add_task(compute_hash, model.id)
+            if not model.hash:
+                background_tasks.add_task(compute_hash, model.id)
             results.append(model.model_dump())
         except Exception as e:
             errors.append({"relative_path": item.relative_path, "error": str(e)})

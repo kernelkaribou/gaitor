@@ -25,6 +25,14 @@ machines. Models remain editable, movable, replaceable, and removable.
 
 ### Added capabilities
 
+- **Path-aware scans:** recognize nested category folders and aliases such as
+  `library/lora/...`, `models/vae/...`, and `ComfyUI/models/text_encoders/...`.
+  Existing archive metadata supplies names and types when present. Shared suffixes
+  such as `.safetensors` do not imply a checkpoint; ambiguous files are marked
+  **Needs review**. Scan results show detected types, with optional per-file edits,
+  type filters, and one action to add selected files in place. Large selections
+  are batched automatically; partial failures remain available for retry.
+
 - **Pinned Hugging Face acquisition:** resolve a requested branch/tag to its full
   commit before listing and downloading files. Record the repository, commit,
   original filename, download URL, and SHA-256. Reject an upstream LFS hash
