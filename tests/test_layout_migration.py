@@ -162,3 +162,26 @@ def test_tampered_plan_is_rejected_before_any_backup_or_move(tmp_path):
         apply_plan(tmp_path, plan)
     assert (tmp_path / original['relative_path']).exists()
     assert not (tmp_path / '.gaitor/migrations').exists()
+
+
+def test_independent_audit_checks_new_layout_and_existing_download(tmp_path):
+    import shutil
+    if not shutil.which('sha256sum'):
+        pytest.skip('GNU sha256sum is required for the independent audit')
+    from scripts.verify_layout_migration import verify
+    models = build_library(tmp_path, ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'))
+    new_payload = tmp_path / 'loras/new.safetensors'
+    new_payload.parent.mkdir()
+    new_payload.write_bytes(b'Already downloaded')
+    current = {'id': 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'name': 'New model', 'category': 'loras',
+               'relative_path': 'loras/new.safetensors', 'hash': {'sha256': hashlib.sha256(new_payload.read_bytes()).hexdigest()}}
+    (tmp_path / '.gaitor/models' / (current['id'] + '.json')).write_text(json.dumps(current))
+    (tmp_path / '.gaitor/index.json').write_text(json.dumps(models + [current]))
+    plan = make_plan(tmp_path, 'test')
+    apply_plan(tmp_path, plan)
+    report = verify(tmp_path, plan)
+    assert report['status'] == 'verified'
+    assert report['catalog_entries'] == 3
+    assert report['migrated_models'] == 2
+    assert report['new_downloads_verified_unchanged'] == 1
+    assert report['weight_samples_independently_verified_with_sha256sum'] == 2
