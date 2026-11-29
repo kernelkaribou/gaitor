@@ -644,3 +644,23 @@ async def get_thumbnail(model_id: str):
     media_type = media_map.get(thumb_path.suffix.lower(), "image/jpeg")
 
     return FileResponse(path=str(thumb_path), media_type=media_type)
+
+
+@router.get("/{model_id}/archive-files/{file_path:path}")
+async def download_archive_file(model_id: str, file_path: str):
+    """Serve only supporting files listed in an imported manifest snapshot."""
+    try:
+        model_id = validate_model_id(model_id)
+        model = load_model(model_id)
+        if not model or not model.archive_snapshot or not model.archive_manifest_path:
+            raise HTTPException(status_code=404, detail="Imported archive not found")
+        if not any(item.get("path") == file_path for item in model.archive_snapshot.get("files", [])):
+            raise HTTPException(status_code=404, detail="File not listed in the imported manifest")
+        manifest = safe_resolve(config.LIBRARY_PATH, model.archive_manifest_path)
+        path = safe_resolve(manifest.parent, file_path)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Preserved file not found")
+        return FileResponse(path=str(path), filename=Path(file_path).name,
+                            media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid archive file path")

@@ -508,6 +508,22 @@
             <p class="text-gray-300 text-sm mt-0.5 font-mono">{model.filename?.split('.').pop() || '-'}</p>
           </div>
         </div>
+        {#if model.source?.commit}
+          <div class="mb-4">
+            <h4 class="text-xs uppercase tracking-wider text-gray-500">Source revision</h4>
+            <p class="mt-1 break-all font-mono text-sm text-gray-300">{model.source.commit}</p>
+          </div>
+        {/if}
+        {#if model.archive_snapshot && model.archive_manifest_path}
+          <details class="mb-4">
+            <summary class="cursor-pointer text-sm font-medium text-gray-300">Preserved supporting files</summary>
+            <ul class="mt-2 space-y-2 text-sm">
+              {#each model.archive_snapshot.files.filter(file => file.role !== 'weights') as file}
+                <li><a href={api.getArchiveFileUrl(model.id, file.path)} class="break-all text-green-400 underline">{file.path}</a></li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
         {#if model.base_model}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Base Model</span>

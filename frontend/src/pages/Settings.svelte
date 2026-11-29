@@ -1,4 +1,5 @@
 <script>
+  import ArchiveImport from '../components/ArchiveImport.svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { formatSize } from '../lib/utils.js';
@@ -112,6 +113,8 @@
   {#if loading}
     <div class="text-center py-10 text-gray-500">Loading...</div>
   {:else}
+
+    <ArchiveImport />
 
     <!-- Storage -->
     <section class="mb-8">

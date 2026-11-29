@@ -164,3 +164,16 @@ async def list_subfolders(category_id: str):
             subfolders.append(rel)
     return {"subfolders": sorted(subfolders)}
 
+
+
+class ArchiveImportRequest(BaseModel):
+    dry_run: bool = True
+
+
+@router.post("/import-archive")
+async def import_archive(req: ArchiveImportRequest):
+    """Preview or import AI Archive metadata from the mounted library."""
+    from ..services.archive_import import import_archive_manifests
+    if not is_library_initialized():
+        raise HTTPException(status_code=400, detail="Initialize the library before importing")
+    return await asyncio.to_thread(import_archive_manifests, req.dry_run)

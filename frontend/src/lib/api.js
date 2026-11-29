@@ -33,6 +33,7 @@ export const api = {
   getExportUrl: () => `${BASE_URL}/settings/export`,
 
   // Library
+  importArchive: (dryRun = true) => request('/library/import-archive', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }),
   getLibraryStatus: () => request('/library/status'),
   initializeLibrary: (name = 'Model Library') =>
     request('/library/initialize', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -80,6 +81,7 @@ export const api = {
     request('/models/bulk/update', { method: 'POST', body: JSON.stringify({ model_ids: modelIds, ...updates }) }),
   bulkDeleteModels: (modelIds, confirmText) =>
     request('/models/bulk/delete', { method: 'POST', body: JSON.stringify({ model_ids: modelIds, confirm_text: confirmText }) }),
+  getArchiveFileUrl: (id, path) => `${BASE_URL}/models/${encodeURIComponent(id)}/archive-files/${path.split('/').map(encodeURIComponent).join('/')}`,
   getDownloadUrl: (id) => `${BASE_URL}/models/${encodeURIComponent(id)}/download`,
   getThumbnailUrl: (id) => `${BASE_URL}/models/${encodeURIComponent(id)}/thumbnail`,
   getModelHosts: (id) =>
@@ -153,6 +155,8 @@ export const api = {
   },
 
   // Hosts
+  getHostLayout: (hostId) => request(`/hosts/${encodeURIComponent(hostId)}/layout`),
+  saveHostLayout: (hostId, mappings) => request(`/hosts/${encodeURIComponent(hostId)}/layout`, { method: 'PUT', body: JSON.stringify({ mappings }) }),
   listHosts: () => request('/hosts/'),
   getHostModels: (hostId) => request(`/hosts/${encodeURIComponent(hostId)}/models`),
   getHostSyncStatus: (hostId) => request(`/hosts/${encodeURIComponent(hostId)}/status`),
