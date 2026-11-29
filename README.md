@@ -51,6 +51,29 @@ complete shard/config/tokenizer bundles, and fresh-download preservation of all
 upstream supporting files remain follow-up work. No immutability policy is imposed
 by this fork. Previously read-only files retain their existing filesystem permissions.
 
+### Published test containers
+
+Pushes to `dev` and `feature/**` run backend tests, build an AMD64 container,
+and check its startup, frontend, API, and configured non-root UID/GID before
+publishing AMD64 and ARM64 images to `ghcr.io/lludlow/gaitor`.
+
+- `test`: current `feature/local-model-library` build for manual testing.
+- `feature-local-model-library`: branch-specific image.
+- `dev`: latest successful integration build.
+- `sha-<full-commit>`: image for a specific commit.
+
+The workflow run summary records the published digest. ARM64 is built but its
+runtime is not exercised by the AMD64 smoke test. Registry access must be granted
+or the package made public before pulling from another machine.
+
+For a registry image, set `image: ghcr.io/lludlow/gaitor:test` in your Compose
+service, remove `build:`, set your volume mounts, then run:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
 ### Run this fork
 
 Build from this checkout so the container includes the fork changes:
