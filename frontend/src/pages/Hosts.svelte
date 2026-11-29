@@ -4,6 +4,7 @@
   import { formatSize, formatHostName } from '../lib/utils.js';
   import ModelCard from '../components/ModelCard.svelte';
   import ModelDetail from '../components/ModelDetail.svelte';
+  import HostLayout from '../components/HostLayout.svelte';
   import HostScanResults from '../components/HostScanResults.svelte';
 
   let { onBack, onResetRef } = $props();
@@ -635,6 +636,9 @@
 
       <!-- Main content -->
       <div class="flex-1 min-w-0">
+        {#key selectedHost.id}
+          <HostLayout hostId={selectedHost.id} {categories} onSaved={refreshHost} />
+        {/key}
         <!-- Controls bar -->
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-3">

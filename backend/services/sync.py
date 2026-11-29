@@ -18,6 +18,8 @@ from ..utils import get_now, to_iso, safe_resolve, validate_host_id, sanitize_fi
 from ..schemas.model import ModelMetadata, ModelSource, SyncMetadata
 from .metadata import load_model, save_model, rebuild_index, load_all_models, load_categories, metadata_write_lock
 from .library import cleanup_empty_parents
+from .host_layouts import destination_for
+from .model_types import category_from_path
 
 logger = logging.getLogger(__name__)
 
@@ -87,10 +89,9 @@ def validate_sync_readiness(
             continue
 
         # Resolve destination path
-        rel_parts = Path(model.relative_path).parts
-        host_model_dir = host_path / str(Path(*rel_parts[:-1]))
-        dest_file = host_model_dir / model.filename
-        dest_path_display = str(Path(*rel_parts))
+        dest_file = destination_for(model, host_id)
+        host_model_dir = dest_file.parent
+        dest_path_display = str(dest_file.relative_to(host_path.resolve()))
 
         # Check if already exists on host
         if dest_file.exists():
@@ -360,6 +361,7 @@ def get_host_models(host_id: str) -> list[dict]:
                 models.append({
                     **sidecar_data,
                     "sidecar_path": str(sidecar_path.relative_to(host_path)),
+                    "host_relative_path": str(model_path.relative_to(host_path.resolve())),
                     "file_exists": file_exists,
                     "file_size": model_path.stat().st_size if file_exists else 0,
                     "host_id": host_id,
@@ -371,8 +373,8 @@ def get_host_models(host_id: str) -> list[dict]:
 
 
 def _host_relative_path(host_model: dict) -> str:
-    """Get the library relative path recorded in the sidecar at sync time."""
-    return host_model.get("library_relative_path", "")
+    """Use the actual host path, independent of the library storage layout."""
+    return host_model.get("host_relative_path", host_model.get("library_relative_path", ""))
 
 
 def get_sync_status(host_id: str) -> list[dict]:
@@ -412,7 +414,7 @@ def get_sync_status(host_id: str) -> list[dict]:
                 sync_status = "rename_pending"
             elif lib_hash and host_hash and lib_hash != host_hash:
                 sync_status = "outdated"
-            elif host_rel and host_rel != lib_model.relative_path:
+            elif host_rel and host_rel != str(destination_for(lib_model, host_id).relative_to(safe_resolve(config.HOSTS_ROOT, host_id))):
                 sync_status = "outdated"
             else:
                 sync_status = "synced"
@@ -491,7 +493,7 @@ def get_model_host_status(model_id: str) -> list[dict]:
                 status = "rename_pending"
             elif lib_hash and host_hash and lib_hash != host_hash:
                 status = "outdated"
-            elif host_rel and host_rel != model.relative_path:
+            elif host_rel and host_rel != str(destination_for(model, host_id).relative_to(safe_resolve(config.HOSTS_ROOT, host_id))):
                 status = "outdated"
             else:
                 status = "synced"
@@ -548,13 +550,13 @@ def sync_model_to_host(
     if not src_path.exists():
         raise ValueError(f"Source file not found: {model.relative_path}")
 
-    # Preserve full subfolder structure: category/subfolder/.../filename
-    rel_parts = Path(model.relative_path).parts
-    # Build host path preserving all directories from relative_path
-    host_model_dir = host_path / str(Path(*rel_parts[:-1]))
+    dest_file = destination_for(model, host_id)
+    host_model_dir = dest_file.parent
     host_model_dir.mkdir(parents=True, exist_ok=True)
-
-    dest_file = host_model_dir / model.filename
+    target_sidecar = host_model_dir / f".{model.filename}{SIDECAR_SUFFIX}"
+    owner = _load_sidecar(target_sidecar) if target_sidecar.exists() else None
+    if owner and owner.get("library_model_id") != model_id:
+        raise ValueError("Destination belongs to another library model; choose a different host mapping or filename")
 
     total_size = src_path.stat().st_size
     lib_hash = model.hash.get("sha256") if model.hash else None
@@ -933,15 +935,7 @@ def scan_host(host_id: str) -> dict:
             except OSError:
                 size = 0
 
-            # Guess category from top-level folder
-            rel_parts = Path(rel_path).parts
-            guessed_category = "other"
-            if len(rel_parts) > 1:
-                top_folder = rel_parts[0].lower()
-                for cat in categories:
-                    if cat.id == top_folder or cat.label.lower() == top_folder:
-                        guessed_category = cat.id
-                        break
+            guessed_category = category_from_path(rel_path, categories)
 
             # Try to match against library models
             match = None

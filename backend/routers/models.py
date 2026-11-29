@@ -51,6 +51,7 @@ class CatalogRequest(BaseModel):
     description: str = ""
     tags: list[str] = []
     target_subfolder: str = ""
+    preserve_path: bool = False
 
 
 class BulkCatalogRequest(BaseModel):
@@ -275,8 +276,10 @@ async def catalog_model_endpoint(req: CatalogRequest, background_tasks: Backgrou
             description=req.description,
             tags=req.tags,
             target_subfolder=req.target_subfolder,
+            preserve_path=req.preserve_path,
         )
-        background_tasks.add_task(compute_hash, model.id)
+        if not model.hash:
+            background_tasks.add_task(compute_hash, model.id)
         return model.model_dump()
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -296,9 +299,11 @@ async def bulk_catalog_endpoint(req: BulkCatalogRequest, background_tasks: Backg
                 description=item.description,
                 tags=item.tags,
                 target_subfolder=item.target_subfolder,
+                preserve_path=item.preserve_path,
                 _defer_index=True,
             )
-            background_tasks.add_task(compute_hash, model.id)
+            if not model.hash:
+                background_tasks.add_task(compute_hash, model.id)
             results.append(model.model_dump())
         except Exception as e:
             errors.append({"relative_path": item.relative_path, "error": str(e)})
@@ -644,3 +649,68 @@ async def get_thumbnail(model_id: str):
     media_type = media_map.get(thumb_path.suffix.lower(), "image/jpeg")
 
     return FileResponse(path=str(thumb_path), media_type=media_type)
+
+
+@router.get("/{model_id}/archive-files/{file_path:path}")
+async def download_archive_file(model_id: str, file_path: str):
+    """Serve only supporting files listed in an imported manifest snapshot."""
+    try:
+        model_id = validate_model_id(model_id)
+        model = load_model(model_id)
+        if not model or not model.archive_snapshot or not model.archive_manifest_path:
+            raise HTTPException(status_code=404, detail="Imported archive not found")
+        if not any(item.get("path") == file_path for item in model.archive_snapshot.get("files", [])):
+            raise HTTPException(status_code=404, detail="File not listed in the imported manifest")
+        manifest = safe_resolve(config.LIBRARY_PATH, model.archive_manifest_path)
+        path = safe_resolve(manifest.parent, file_path)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Preserved file not found")
+        return FileResponse(path=str(path), filename=Path(file_path).name,
+                            media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid archive file path")
+
+
+@router.get("/{model_id}/preservation")
+async def get_preserved_material(model_id: str):
+    from ..services.preservation import preservation_view
+    try:
+        model = load_model(validate_model_id(model_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid model ID")
+    if model is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    return {"preservation": preservation_view(model)}
+
+
+@router.post("/{model_id}/preservation/refresh")
+async def refresh_preserved_material(model_id: str):
+    from ..services.preservation import refresh_material
+    try:
+        validate_model_id(model_id)
+        return {"preservation": await refresh_material(model_id)}
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.exception("Source refresh failed for model %s", model_id)
+        raise HTTPException(status_code=502, detail="Source refresh failed; previous capture and personal edits were retained")
+
+
+@router.get("/{model_id}/supporting-files/{file_path:path}")
+async def download_supporting_file(model_id: str, file_path: str):
+    try:
+        model = load_model(validate_model_id(model_id))
+        if model is None or not model.preservation:
+            raise HTTPException(status_code=404, detail="Preserved source material not found")
+        item = next((item for item in model.preservation.get('files', [])
+                     if item.get('status') == 'captured' and item.get('path') == file_path), None)
+        if not item:
+            raise HTTPException(status_code=404, detail="File is not listed in this model's source capture")
+        base = safe_resolve(config.LIBRARY_PATH, str(Path(config.METADATA_DIR_NAME) / 'supporting' / model_id))
+        path = safe_resolve(config.LIBRARY_PATH, file_path)
+        if not path.is_relative_to(base) or not path.is_file():
+            raise HTTPException(status_code=404, detail="Supporting file not found")
+        return FileResponse(str(path), filename=path.name, media_type='application/octet-stream',
+                            headers={'X-Content-Type-Options': 'nosniff'})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid supporting file path")

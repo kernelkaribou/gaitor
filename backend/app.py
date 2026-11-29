@@ -79,6 +79,11 @@ async def lifespan(app: FastAPI):
         initialize_library()
         logger.info("Library auto-initialized on first startup")
 
+    from .services.archive_import import repair_imported_descriptions
+    refreshed = await asyncio.to_thread(repair_imported_descriptions)
+    if refreshed:
+        logger.info("Refreshed %s untouched imported descriptions", refreshed)
+
     logger.info(f"gAItor v{app.version} starting")
     logger.info(f"Library path: {config.LIBRARY_PATH}")
     logger.info(f"Hosts root: {config.HOSTS_ROOT}")

@@ -2,8 +2,12 @@
 Retrieval service - download pipeline for external model sources.
 Handles URL detection, downloading with progress, and cataloging into the library.
 """
+import asyncio
+import hashlib
 import logging
+from urllib.parse import urlsplit, quote
 import os
+import shutil
 import uuid
 from io import BytesIO
 from pathlib import Path
@@ -19,16 +23,18 @@ from ..utils import get_now, to_iso, safe_resolve, sanitize_filename
 from ..schemas.model import ModelMetadata, ModelSource
 from .metadata import save_model, rebuild_index, ensure_metadata_dir, THUMBNAILS_DIR
 from . import huggingface, civitai
+from .preservation import capture_material
+from .descriptions import _prose
 
 logger = logging.getLogger(__name__)
 
 
 def detect_provider(url: str) -> Optional[str]:
     """Auto-detect which provider a URL belongs to."""
-    url_lower = url.lower()
-    if "huggingface.co" in url_lower:
+    hostname = urlsplit(url).hostname
+    if hostname == "huggingface.co":
         return "huggingface"
-    if "civitai.com" in url_lower:
+    if hostname == "civitai.com":
         return "civitai"
     return None
 
@@ -46,14 +52,15 @@ async def resolve_url(url: str) -> dict:
         if not parsed:
             return {"provider": "huggingface", "error": "Could not parse HuggingFace URL"}
 
-        repo_info = await huggingface.get_repo_info(parsed["repo_id"])
-        files = await huggingface.list_repo_files(parsed["repo_id"])
+        repo_info = await huggingface.get_repo_info(parsed["repo_id"], parsed["revision"])
+        files = await huggingface.list_repo_files(parsed["repo_id"], repo_info["commit"])
         model_files = [f for f in files if f["is_model"]]
 
         return {
             "provider": "huggingface",
             "repo_id": parsed["repo_id"],
             "repo_info": repo_info,
+            "commit": repo_info["commit"],
             "files": model_files,
             "suggested_file": parsed.get("filename"),
             "description": repo_info.get("description", ""),
@@ -65,7 +72,14 @@ async def resolve_url(url: str) -> dict:
         if not parsed:
             return {"provider": "civitai", "error": "Could not parse CivitAI URL"}
 
+        if not parsed["model_id"]:
+            version = await civitai.get_version_raw(parsed["version_id"])
+            parsed["model_id"] = str(version["modelId"])
         info = await civitai.get_model_info(parsed["model_id"])
+        if parsed.get("version_id"):
+            info["versions"] = [v for v in info["versions"] if str(v["id"]) == str(parsed["version_id"])]
+            if not info["versions"]:
+                raise ValueError("The selected Civitai version is not present in the model response")
 
         # Extract first preview image if available
         preview_url = None
@@ -85,7 +99,7 @@ async def resolve_url(url: str) -> dict:
             "model_info": info,
             "preview_url": preview_url,
             "model_type": model_type,
-            "description": info.get("description", ""),
+            "description": _prose(info.get("description") or ""),
             "tags": info.get("tags", []),
         }
 
@@ -150,6 +164,9 @@ async def download_model(
     subfolder: Optional[str] = None,
     base_model: Optional[str] = None,
     page_url: Optional[str] = None,
+    civitai_model_id: Optional[int] = None,
+    civitai_version_id: Optional[int] = None,
+    civitai_file_id: Optional[int] = None,
 ) -> ModelMetadata:
     """Download a model file from an external URL into the library.
 
@@ -158,6 +175,38 @@ async def download_model(
     3. Create metadata entry
     4. Return the cataloged model
     """
+    # Resolve on the server even for direct API requests. Never download HF main.
+    source_details = {}
+    expected_sha256 = None
+    context = None
+    preservation = None
+    catalog_id = str(uuid.uuid4())
+    if provider == "huggingface" or detect_provider(url) == "huggingface":
+        parsed = huggingface.parse_hf_url(url)
+        if not parsed or not parsed["filename"]:
+            raise ValueError("A Hugging Face file URL is required")
+        info = await huggingface.get_repo_info(parsed["repo_id"], parsed["revision"])
+        files = await huggingface.list_repo_files(parsed["repo_id"], info["commit"])
+        selected = next((f for f in files if f["filename"] == parsed["filename"]), None)
+        if selected is None:
+            raise ValueError("File not found at the requested Hugging Face revision")
+        url = selected["download_url"]
+        provider = "huggingface"
+        expected_sha256 = selected["sha256"]
+        source_details = {"repo_id": parsed["repo_id"], "commit": info["commit"],
+                          "filename": parsed["filename"], "download_url": url}
+        context = {"info": info, "files": files, "parsed": parsed, "sha256": expected_sha256}
+    elif provider == "civitai" or detect_provider(url) == "civitai":
+        context = await civitai.resolve_file(url, civitai_model_id, civitai_version_id, civitai_file_id)
+        provider = "civitai"
+        url = context["download_url"]
+        expected_sha256 = context["sha256"]
+        version, source_model, selected = (context[key] for key in ("version", "model", "file"))
+        source_details = {"model_id": source_model["id"], "version_id": version["id"],
+                          "file_id": selected["id"], "published_sha256": expected_sha256,
+                          "filename": selected["name"], "download_url": url}
+        if not base_model:
+            base_model = version.get("baseModel")
     ensure_metadata_dir()
 
     # Sanitize filename and validate path stays within library
@@ -170,9 +219,10 @@ async def download_model(
     if dest_path.exists():
         raise ValueError(f"File already exists: {category}/{safe_name}")
 
-    tmp_path = str(dest_path) + ".downloading"
+    tmp_path = str(dest_path) + f".downloading-{uuid.uuid4().hex}"
     total_size = 0
     downloaded = 0
+    digest = hashlib.sha256()
 
     headers = {}
     if provider == "huggingface" and config.HUGGINGFACE_TOKEN:
@@ -189,19 +239,28 @@ async def download_model(
                 with open(tmp_path, "wb") as f:
                     async for chunk in resp.aiter_bytes(chunk_size=config.COPY_BUFFER_SIZE):
                         f.write(chunk)
+                        digest.update(chunk)
                         downloaded += len(chunk)
                         if progress_callback:
                             progress_callback(downloaded, total_size)
 
+        if expected_sha256 and digest.hexdigest() != expected_sha256.lower():
+            raise ValueError("Downloaded file does not match the upstream SHA-256")
+        if context is not None:
+            preservation = await capture_material(catalog_id, provider, context, digest.hexdigest())
+        # Another queued acquisition may have published this name while we captured metadata.
+        if dest_path.exists():
+            raise ValueError("File already exists; refusing to replace a completed download")
         os.replace(tmp_path, str(dest_path))
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
+        shutil.rmtree(config.LIBRARY_PATH / config.METADATA_DIR_NAME / 'supporting' / catalog_id, ignore_errors=True)
         raise
 
     actual_size = dest_path.stat().st_size
     now = to_iso(get_now())
-    model_id = str(uuid.uuid4())
+    model_id = catalog_id
 
     # Download thumbnail if provided (convert to max 400x400 webp)
     thumb_rel = None
@@ -228,6 +287,14 @@ async def download_model(
 
     # Use page_url (human-readable) for source, fall back to download url
     source_url = page_url or url
+    if provider == "civitai":
+        source_url = f"https://civitai.com/models/{source_details['model_id']}?modelVersionId={source_details['version_id']}"
+    elif provider == "huggingface":
+        source_url = f"https://huggingface.co/{source_details['repo_id']}/blob/{source_details['commit']}/{quote(source_details['filename'], safe='/')}"
+    if description is None and preservation:
+        from .descriptions import build_description
+        description = build_description({"files": [{"path": item['path'], "role": "model-card"}
+                                                   for item in preservation['files'] if item['kind'] == 'description' and item['status'] == 'captured']}, config.LIBRARY_PATH)
 
     model = ModelMetadata(
         id=model_id,
@@ -236,7 +303,9 @@ async def download_model(
         category=category,
         relative_path=relative_path,
         size=actual_size,
+        hash={"sha256": digest.hexdigest()},
         description=description or "",
+        preservation=preservation,
         tags=tags or [],
         base_model=base_model or None,
         thumbnail=thumb_rel,
@@ -244,6 +313,7 @@ async def download_model(
             url=source_url,
             provider=provider or detect_provider(url) or "url",
             downloaded_at=now,
+            **source_details,
         ),
         created_at=now,
         updated_at=now,
@@ -251,13 +321,6 @@ async def download_model(
 
     save_model(model)
     rebuild_index()
-
-    # Compute hash in background (same thread since we're already in a background task)
-    try:
-        from .library import compute_hash
-        compute_hash(model.id)
-    except Exception as e:
-        logger.warning(f"Failed to compute hash after download: {e}")
 
     logger.info(f"Retrieved model: {model.name} from {url}")
     return model

@@ -1,4 +1,6 @@
 <script>
+  import PreservedMaterial from './PreservedMaterial.svelte';
+  import ModelDescription from './ModelDescription.svelte';
   import { api } from '../lib/api.js';
   import { isSafeUrl, formatHostName } from '../lib/utils.js';
   import { onMount, onDestroy } from 'svelte';
@@ -508,16 +510,25 @@
             <p class="text-gray-300 text-sm mt-0.5 font-mono">{model.filename?.split('.').pop() || '-'}</p>
           </div>
         </div>
+        {#if model.source?.commit}
+          <div class="mb-4">
+            <h4 class="text-xs uppercase tracking-wider text-gray-500">Source revision</h4>
+            <p class="mt-1 break-all font-mono text-sm text-gray-300">{model.source.commit}</p>
+          </div>
+        {/if}
         {#if model.base_model}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Base Model</span>
             <p class="text-gray-300 text-sm mt-0.5">{model.base_model}</p>
           </div>
         {/if}
+        {#key model.id}
+          <PreservedMaterial modelId={model.id} />
+        {/key}
         {#if model.description}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Description</span>
-            <p class="text-gray-300 text-sm mt-0.5">{model.description}</p>
+            <ModelDescription content={model.description} />
           </div>
         {/if}
         <div>

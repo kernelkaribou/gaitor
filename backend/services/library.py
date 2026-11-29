@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from .. import config
+from .model_types import category_from_path, find_archive_manifest
 from ..utils import get_now, to_iso, safe_resolve, sanitize_filename
 from ..schemas.model import ModelMetadata, ModelSource
 from .metadata import (
@@ -82,6 +83,8 @@ def scan_for_untracked() -> list[dict]:
 
     untracked = []
     all_categories = load_categories()
+    category_ids = {category.id for category in all_categories}
+    manifest_cache = {}
     for root, dirs, files in os.walk(lib_path):
         # Skip the metadata directory
         dirs[:] = [d for d in dirs if d != metadata_dir]
@@ -89,6 +92,8 @@ def scan_for_untracked() -> list[dict]:
         for filename in files:
             filepath = Path(root) / filename
             ext = filepath.suffix.lower()
+            if filepath.is_symlink():
+                continue
             if ext not in config.MODEL_EXTENSIONS:
                 continue
 
@@ -96,25 +101,22 @@ def scan_for_untracked() -> list[dict]:
             if rel_path in tracked_paths:
                 continue
 
-            # Guess category from top-level folder (the category directory)
-            rel_parts = Path(rel_path).parts
-            guessed_category = "other"
-            folder_matched = False
-
-            if len(rel_parts) > 1:
-                top_folder = rel_parts[0].lower()
-                for cat in all_categories:
-                    if cat.id == top_folder or cat.label.lower() == top_folder:
-                        guessed_category = cat.id
-                        folder_matched = True
-                        break
-
-            # Extension-based fallback only if file isn't in a known category folder
-            if not folder_matched:
-                for cat in all_categories:
-                    if cat.id != "other" and ext in cat.extensions:
-                        guessed_category = cat.id
-                        break
+            guessed_category = category_from_path(rel_path, all_categories)
+            suggested_name = None
+            archive = find_archive_manifest(rel_path, manifest_cache)
+            if archive:
+                from .archive_import import category_for_manifest
+                manifest_path, manifest = archive
+                entry_path = str(filepath.relative_to(manifest_path.parent))
+                item = next((f for f in manifest["files"] if f.get("path") == entry_path), None)
+                if item is not None:
+                    # Tokenizer/config binaries are supporting material, not models.
+                    if item.get("role") != "weights":
+                        continue
+                    category = category_for_manifest(manifest)
+                    if category in category_ids and category != "other":
+                        guessed_category = category
+                    suggested_name = manifest.get("name")
 
             try:
                 stat = filepath.stat()
@@ -128,6 +130,7 @@ def scan_for_untracked() -> list[dict]:
                 "size": size,
                 "extension": ext,
                 "guessed_category": guessed_category,
+                "suggested_name": suggested_name,
                 "parent_folder": filepath.parent.name,
             })
 
@@ -144,18 +147,44 @@ def catalog_model(
     source_provider: str = "manual",
     target_subfolder: str = "",
     _defer_index: bool = False,
+    preserve_path: bool = False,
 ) -> ModelMetadata:
     """Create a metadata entry for an existing file in the library.
-    If category differs from current folder or target_subfolder is set, moves the file."""
+    preserve_path keeps scan results in place; legacy callers may request relocation."""
     filepath = safe_resolve(config.LIBRARY_PATH, relative_path)
 
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {relative_path}")
 
+    if preserve_path:
+        # Rescanning a stale result must not duplicate or overwrite personal edits.
+        existing = next((m for m in load_all_models() if m.relative_path == relative_path), None)
+        if existing:
+            return existing
+        archive = find_archive_manifest(relative_path)
+        if archive:
+            from .archive_import import model_from_archive
+            manifest_path, manifest = archive
+            entry_path = str(filepath.relative_to(manifest_path.parent))
+            item = next((f for f in manifest["files"] if f.get("path") == entry_path), None)
+            if item is not None:
+                if item.get("role") != "weights":
+                    raise ValueError("Supporting files belong to their model, not separate catalog entries")
+                model = model_from_archive(manifest_path, manifest, item)
+                existing = load_model(model.id)
+                if existing:
+                    return existing
+                model.name = name
+                model.category = category
+                save_model(model)
+                if not _defer_index:
+                    rebuild_index()
+                return model
+
     # Determine if file needs to be moved
     rel_parts = Path(relative_path).parts
     current_parent = rel_parts[0] if len(rel_parts) > 1 else ""
-    needs_move = (current_parent != category) or target_subfolder
+    needs_move = not preserve_path and ((current_parent != category) or target_subfolder)
 
     if needs_move:
         if target_subfolder:

@@ -100,8 +100,7 @@
     try {
       resolved = await api.resolveUrl(url);
       if (resolved.description && !retrieveDescription) {
-        const doc = new DOMParser().parseFromString(resolved.description, 'text/html');
-        retrieveDescription = (doc.body.textContent || '').slice(0, 500);
+        retrieveDescription = resolved.description;
       }
       if (resolved.model_type && civitaiTypeMap[resolved.model_type] && !hadPrefill) {
         retrieveCategory = civitaiTypeMap[resolved.model_type];
@@ -138,6 +137,9 @@
         subfolder: retrieveSubfolder || undefined,
         base_model: retrieveBaseModel || undefined,
         page_url: url || undefined,
+        civitai_model_id: selectedFile.model_id,
+        civitai_version_id: selectedFile.version_id,
+        civitai_file_id: selectedFile.file_id,
       };
       await api.startDownload(params);
       addToast({ type: 'info', title: 'Download started', message: `${retrieveName || selectedFile.filename}` });
@@ -309,6 +311,9 @@
               {#if resolved.repo_id}
                 <span class="text-gray-400 text-sm font-mono">{resolved.repo_id}</span>
               {/if}
+              {#if resolved.commit}
+                <span class="text-gray-400 text-xs font-mono break-all" title={resolved.commit}>Revision {resolved.commit.slice(0, 12)}</span>
+              {/if}
               {#if resolved.model_info?.name}
                 <span class="text-gray-200 font-medium">{resolved.model_info.name}</span>
               {/if}
@@ -348,7 +353,7 @@
                     <button
                       class="w-full flex items-center justify-between px-3 py-2 rounded text-sm transition-colors
                         {selectedFile?.download_url === file.download_url ? 'bg-green-900/30 border border-green-700' : 'bg-gray-900 hover:bg-gray-700'}"
-                      onclick={() => selectFile({ filename: file.name, download_url: file.download_url, size: file.size }, previewUrl, version.base_model)}
+                      onclick={() => selectFile({ filename: file.name, download_url: file.download_url, size: file.size, model_id: resolved.model_id, version_id: version.id, file_id: file.id }, previewUrl, version.base_model)}
                     >
                       <span class="text-gray-200 font-mono text-xs">{file.name}</span>
                       <span class="text-gray-500 text-xs">{formatSize(file.size)}</span>
