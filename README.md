@@ -17,6 +17,65 @@ Think of it as a smart FTP specifically designed for AI models - browse, sync, r
   <img src="docs/screenshot_4.png" alt="Settings" width="49%" />
 </p>
 
+## This fork
+
+This fork adapts gAItor into a flexible local model library: preserve models and
+useful source material, organize them freely, and sync selected files to inference
+machines. Models remain editable, movable, replaceable, and removable.
+
+### Added capabilities
+
+- **Pinned Hugging Face acquisition:** resolve a requested branch/tag to its full
+  commit before listing and downloading files. Record the repository, commit,
+  original filename, download URL, and SHA-256. Reject an upstream LFS hash
+  mismatch before adding the file to the library. Files without a published LFS
+  SHA-256 still receive a locally computed hash.
+- **Existing AI Archive import:** in **Settings → Import existing AI Archive
+  models**, preview then import v2 `archive.json` manifests beneath `/library`.
+  Files stay in place. The catalog retains the original metadata snapshot,
+  provenance, activation/usage guidance, and links to preserved supporting files.
+  Weights from one manifest are grouped. Reimport skips previously imported files,
+  including renamed/moved catalog entries, so personal edits are retained.
+- **Host destinations:** open a host and expand **Sync destinations**. Map each
+  category to a folder relative to that host’s mount, such as `models/loras` or
+  `ComfyUI/models/text_encoders`. Mapped categories use the model filename directly;
+  unmapped categories preserve the library path. Saving a mapping does not move
+  anything; the next sync applies it. A mapped destination already managed for a
+  different model is rejected.
+
+Import checks payload existence and size; it does not rehash the existing library.
+Recorded hashes retain their original provenance. Supporting files remain in the
+existing archive directories and can be downloaded from model details. Sync still
+copies selected model files individually; automatic dependency installation,
+complete shard/config/tokenizer bundles, and fresh-download preservation of all
+upstream supporting files remain follow-up work. No immutability policy is imposed
+by this fork. Previously read-only files retain their existing filesystem permissions.
+
+### Run this fork
+
+Build from this checkout so the container includes the fork changes:
+
+```sh
+docker compose up -d --build
+```
+
+Edit `docker-compose.yml` first to mount your library and inference host directories.
+For an existing archive, mount the directory containing `library/` at `/library`,
+or mount the inner `library/` directly; the importer searches recursively. Metadata
+is written under `/library/.gaitor/`; the source manifest and payloads are not changed
+by import. Keep the mount writable for normal model management.
+
+For local development, run `make setup-backend`, `make setup-frontend`, and
+`make build`. Set `LIBRARY_PATH` and `HOSTS_ROOT` to local or mounted directories,
+then run `.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8487`.
+
+API equivalents: `POST /api/library/import-archive` with `{"dry_run": true}`
+(the default) or `false`, and `GET`/`PUT /api/hosts/{host_id}/layout` with
+`{"mappings": {"loras": "models/loras"}}`. An empty mapping restores the default
+library-relative layout. All UI actions are available through the API.
+
+The original project documentation follows.
+
 ## Features
 
 - **Library Management** - Centralized model library with metadata, common categories, search, and tagging
@@ -34,7 +93,8 @@ Think of it as a smart FTP specifically designed for AI models - browse, sync, r
 # docker-compose.yml
 services:
   gaitor:
-    image: ghcr.io/kernelkaribou/gaitor:latest
+    build: .
+    image: gaitor:local
     container_name: gaitor
     environment:
       - PUID=1000
