@@ -1,4 +1,5 @@
 <script>
+  import PreservedMaterial from './PreservedMaterial.svelte';
   import ModelDescription from './ModelDescription.svelte';
   import { api } from '../lib/api.js';
   import { isSafeUrl, formatHostName } from '../lib/utils.js';
@@ -515,22 +516,15 @@
             <p class="mt-1 break-all font-mono text-sm text-gray-300">{model.source.commit}</p>
           </div>
         {/if}
-        {#if model.archive_snapshot && model.archive_manifest_path}
-          <details class="mb-4">
-            <summary class="cursor-pointer text-sm font-medium text-gray-300">Preserved supporting files</summary>
-            <ul class="mt-2 space-y-2 text-sm">
-              {#each model.archive_snapshot.files.filter(file => file.role !== 'weights') as file}
-                <li><a href={api.getArchiveFileUrl(model.id, file.path)} class="break-all text-green-400 underline">{file.path}</a></li>
-              {/each}
-            </ul>
-          </details>
-        {/if}
         {#if model.base_model}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Base Model</span>
             <p class="text-gray-300 text-sm mt-0.5">{model.base_model}</p>
           </div>
         {/if}
+        {#key model.id}
+          <PreservedMaterial modelId={model.id} />
+        {/key}
         {#if model.description}
           <div>
             <span class="text-xs text-gray-500 uppercase tracking-wider">Description</span>

@@ -33,13 +33,16 @@ async def main():
         assert model.source.commit == resolved['commit']
         actual = hashlib.sha256((config.LIBRARY_PATH / model.relative_path).read_bytes()).hexdigest()
         assert actual == file['sha256'] == model.hash['sha256']
+        for item in model.preservation['files']:
+            if item['status'] == 'captured':
+                assert hashlib.sha256((config.LIBRARY_PATH / item['path']).read_bytes()).hexdigest() == item['sha256']
         save_layout('smoke-gpu', {'llm': 'runtime/models'})
         sync_model_to_host(model.id, 'smoke-gpu')
         target = config.HOSTS_ROOT / 'smoke-gpu/runtime/models/tiny-random-bert.bin'
         assert hashlib.sha256(target.read_bytes()).hexdigest() == actual
         assert get_sync_status('smoke-gpu')[0]['status'] == 'synced'
         print({'repo': model.source.repo_id, 'commit': model.source.commit, 'bytes': model.size,
-               'upstream_hash_matched': True, 'mapped_host_copy_hash_matched': True})
+               'upstream_hash_matched': True, 'supporting_files_hashed': True, 'mapped_host_copy_hash_matched': True})
     if huggingface._client:
         await huggingface._client.aclose()
 asyncio.run(main())

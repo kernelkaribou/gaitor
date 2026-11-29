@@ -81,6 +81,9 @@ export const api = {
     request('/models/bulk/update', { method: 'POST', body: JSON.stringify({ model_ids: modelIds, ...updates }) }),
   bulkDeleteModels: (modelIds, confirmText) =>
     request('/models/bulk/delete', { method: 'POST', body: JSON.stringify({ model_ids: modelIds, confirm_text: confirmText }) }),
+  getPreservedMaterial: (id) => request(`/models/${encodeURIComponent(id)}/preservation`),
+  refreshPreservedMaterial: (id) => request(`/models/${encodeURIComponent(id)}/preservation/refresh`, { method: 'POST' }),
+  getSupportingFileUrl: (id, path) => `${BASE_URL}/models/${encodeURIComponent(id)}/supporting-files/${path.split('/').map(encodeURIComponent).join('/')}`,
   getArchiveFileUrl: (id, path) => `${BASE_URL}/models/${encodeURIComponent(id)}/archive-files/${path.split('/').map(encodeURIComponent).join('/')}`,
   getDownloadUrl: (id) => `${BASE_URL}/models/${encodeURIComponent(id)}/download`,
   getThumbnailUrl: (id) => `${BASE_URL}/models/${encodeURIComponent(id)}/thumbnail`,

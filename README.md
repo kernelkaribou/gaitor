@@ -25,6 +25,26 @@ machines. Models remain editable, movable, replaceable, and removable.
 
 ### Added capabilities
 
+- **Preserved source material on new downloads:** Civitai downloads resolve exact
+  model/version/file IDs and require a published SHA-256 match before completion.
+  Complete model/version API responses and original HTML descriptions are saved
+  separately from the editable description. Base family, literal trained words,
+  author settings/guidance, training details, and publisher permissions are retained.
+  Empty trigger-word lists mean **No trigger information published**, unless the
+  author explicitly says none is required for that version.
+- **Supporting files:** original previews, preview/generation metadata, supplied
+  workflow links/embedded workflows, and available license/attachment files are
+  captured. Hugging Face acquisitions preserve model cards, license files, config,
+  tokenizer/chat-template assets, and shard indexes at the pinned commit.
+  Source captures live under `.gaitor/supporting/<model-id>/<capture-id>/`.
+- **Source refresh:** model details show a **Preserved source material** section
+  with exact identity, verification, usage, permissions, and captured/unavailable
+  file lists. **Capture source material** can enrich an already downloaded model;
+  **Refresh source material** rehashes its local bytes and captures the same source
+  version again. Both retain personal names, descriptions, categories, tags, paths,
+  and edited source URLs. Refresh does not download model weights again.
+
+
 - **Readable imported descriptions:** show paragraphs, lists, headings, links,
   activation instructions, and version-specific guidance without raw metadata JSON.
   Descriptions render Markdown with publisher HTML disabled. On startup, untouched
@@ -57,12 +77,22 @@ machines. Models remain editable, movable, replaceable, and removable.
   anything; the next sync applies it. A mapped destination already managed for a
   different model is rejected.
 
+Source capture streams at most 32 MiB per supporting file and up to 20 previews
+and 20 linked workflows. Unsupported hosts, failed downloads, and absent material
+are recorded explicitly, including links where applicable. Automatic supporting
+fetches allow public HTTPS on Civitai, Hugging Face, and GitHub source/CDN hosts;
+credentials are sent only to their matching primary host and stripped on redirects.
+Supporting files download as attachments; no source workflow or model code is run.
+Older capture generations remain on disk when refreshing, so an interrupted refresh
+does not invalidate the previous capture. Config/tokenizer capture does not install
+a runtime or automatically sync a complete dependency bundle.
+
 Import checks payload existence and size; it does not rehash the existing library.
 Recorded hashes retain their original provenance. Supporting files remain in the
 existing archive directories and can be downloaded from model details. Sync still
 copies selected model files individually; automatic dependency installation,
-complete shard/config/tokenizer bundles, and fresh-download preservation of all
-upstream supporting files remain follow-up work. No immutability policy is imposed
+complete shard/config/tokenizer sync bundles remain follow-up work. New downloads
+now capture available supporting files with explicit limits and unavailable-item records. No immutability policy is imposed
 by this fork. Previously read-only files retain their existing filesystem permissions.
 
 ### Published test containers
