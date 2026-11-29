@@ -309,6 +309,9 @@
               {#if resolved.repo_id}
                 <span class="text-gray-400 text-sm font-mono">{resolved.repo_id}</span>
               {/if}
+              {#if resolved.commit}
+                <span class="text-gray-400 text-xs font-mono break-all" title={resolved.commit}>Revision {resolved.commit.slice(0, 12)}</span>
+              {/if}
               {#if resolved.model_info?.name}
                 <span class="text-gray-200 font-medium">{resolved.model_info.name}</span>
               {/if}

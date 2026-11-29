@@ -2,7 +2,10 @@
 Retrieval service - download pipeline for external model sources.
 Handles URL detection, downloading with progress, and cataloging into the library.
 """
+import asyncio
+import hashlib
 import logging
+from urllib.parse import urlsplit
 import os
 import uuid
 from io import BytesIO
@@ -25,10 +28,10 @@ logger = logging.getLogger(__name__)
 
 def detect_provider(url: str) -> Optional[str]:
     """Auto-detect which provider a URL belongs to."""
-    url_lower = url.lower()
-    if "huggingface.co" in url_lower:
+    hostname = urlsplit(url).hostname
+    if hostname == "huggingface.co":
         return "huggingface"
-    if "civitai.com" in url_lower:
+    if hostname == "civitai.com":
         return "civitai"
     return None
 
@@ -46,14 +49,15 @@ async def resolve_url(url: str) -> dict:
         if not parsed:
             return {"provider": "huggingface", "error": "Could not parse HuggingFace URL"}
 
-        repo_info = await huggingface.get_repo_info(parsed["repo_id"])
-        files = await huggingface.list_repo_files(parsed["repo_id"])
+        repo_info = await huggingface.get_repo_info(parsed["repo_id"], parsed["revision"])
+        files = await huggingface.list_repo_files(parsed["repo_id"], repo_info["commit"])
         model_files = [f for f in files if f["is_model"]]
 
         return {
             "provider": "huggingface",
             "repo_id": parsed["repo_id"],
             "repo_info": repo_info,
+            "commit": repo_info["commit"],
             "files": model_files,
             "suggested_file": parsed.get("filename"),
             "description": repo_info.get("description", ""),
@@ -158,6 +162,23 @@ async def download_model(
     3. Create metadata entry
     4. Return the cataloged model
     """
+    # Resolve on the server even for direct API requests. Never download HF main.
+    source_details = {}
+    expected_sha256 = None
+    if provider == "huggingface" or detect_provider(url) == "huggingface":
+        parsed = huggingface.parse_hf_url(url)
+        if not parsed or not parsed["filename"]:
+            raise ValueError("A Hugging Face file URL is required")
+        info = await huggingface.get_repo_info(parsed["repo_id"], parsed["revision"])
+        files = await huggingface.list_repo_files(parsed["repo_id"], info["commit"])
+        selected = next((f for f in files if f["filename"] == parsed["filename"]), None)
+        if selected is None:
+            raise ValueError("File not found at the requested Hugging Face revision")
+        url = selected["download_url"]
+        provider = "huggingface"
+        expected_sha256 = selected["sha256"]
+        source_details = {"repo_id": parsed["repo_id"], "commit": info["commit"],
+                          "filename": parsed["filename"], "download_url": url}
     ensure_metadata_dir()
 
     # Sanitize filename and validate path stays within library
@@ -170,9 +191,10 @@ async def download_model(
     if dest_path.exists():
         raise ValueError(f"File already exists: {category}/{safe_name}")
 
-    tmp_path = str(dest_path) + ".downloading"
+    tmp_path = str(dest_path) + f".downloading-{uuid.uuid4().hex}"
     total_size = 0
     downloaded = 0
+    digest = hashlib.sha256()
 
     headers = {}
     if provider == "huggingface" and config.HUGGINGFACE_TOKEN:
@@ -189,12 +211,15 @@ async def download_model(
                 with open(tmp_path, "wb") as f:
                     async for chunk in resp.aiter_bytes(chunk_size=config.COPY_BUFFER_SIZE):
                         f.write(chunk)
+                        digest.update(chunk)
                         downloaded += len(chunk)
                         if progress_callback:
                             progress_callback(downloaded, total_size)
 
+        if expected_sha256 and digest.hexdigest() != expected_sha256.lower():
+            raise ValueError("Downloaded file does not match the upstream SHA-256")
         os.replace(tmp_path, str(dest_path))
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
@@ -236,6 +261,7 @@ async def download_model(
         category=category,
         relative_path=relative_path,
         size=actual_size,
+        hash={"sha256": digest.hexdigest()},
         description=description or "",
         tags=tags or [],
         base_model=base_model or None,
@@ -244,6 +270,7 @@ async def download_model(
             url=source_url,
             provider=provider or detect_provider(url) or "url",
             downloaded_at=now,
+            **source_details,
         ),
         created_at=now,
         updated_at=now,
@@ -251,13 +278,6 @@ async def download_model(
 
     save_model(model)
     rebuild_index()
-
-    # Compute hash in background (same thread since we're already in a background task)
-    try:
-        from .library import compute_hash
-        compute_hash(model.id)
-    except Exception as e:
-        logger.warning(f"Failed to compute hash after download: {e}")
 
     logger.info(f"Retrieved model: {model.name} from {url}")
     return model

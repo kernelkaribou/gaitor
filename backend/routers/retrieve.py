@@ -3,7 +3,6 @@ External model retrieval API endpoints.
 """
 import asyncio
 import logging
-from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
@@ -110,16 +109,7 @@ async def download_model_endpoint(req: DownloadRequest):
             )
         except (CancelledByUser, asyncio.CancelledError):
             logger.info(f"Download cancelled: {display_name}")
-            # Clean up partial download file
-            from .. import config
-            from ..utils import safe_resolve, sanitize_filename
-            try:
-                safe_name = sanitize_filename(Path(req.filename).stem, Path(req.filename).suffix)
-                tmp_path = safe_resolve(config.LIBRARY_PATH, req.category) / (safe_name + ".downloading")
-                if tmp_path.exists():
-                    tmp_path.unlink()
-            except Exception:
-                pass
+            # The download pipeline removes its own unique staging file on cancellation.
         except Exception as e:
             logger.error(f"Download task failed: {e}")
             task_manager.fail_task(task_id, str(e))
