@@ -598,3 +598,26 @@ async def import_host_profile(host_id: str, req: ProfileImportRequest):
         "message": f"Syncing {len(valid_ids)} models to {host_id}",
         "patterns_added": patterns_added,
     }
+
+
+class HostLayoutRequest(BaseModel):
+    mappings: dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/{host_id}/layout")
+async def get_host_layout(host_id: str):
+    from ..services.host_layouts import load_layout
+    try:
+        return {"mappings": await asyncio.to_thread(load_layout, _check_host_id(host_id))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.put("/{host_id}/layout")
+async def set_host_layout(host_id: str, req: HostLayoutRequest):
+    from ..services.host_layouts import save_layout
+    try:
+        mappings = await asyncio.to_thread(save_layout, _check_host_id(host_id), req.mappings)
+        return {"mappings": mappings}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
